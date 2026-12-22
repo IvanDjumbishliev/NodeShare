@@ -1,0 +1,29 @@
+# Build outputs
+target/
+
+# Maven Wrapper binaries (keep wrapper properties tracked)
+.mvn/wrapper/*.jar
+!.mvn/wrapper/maven-wrapper.properties
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDE directories & files
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# Logs
+*.log
+logs/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*~

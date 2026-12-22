@@ -1,0 +1,32 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: nodeshare
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:${DB_URL:jdbc:postgresql://localhost:5433/nodeshare}}
+    username: ${SPRING_DATASOURCE_USERNAME:${DB_USER:nodeshare}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD:}}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+
+nodeshare:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:}
+      expiration-seconds: ${NODESHARE_JWT_EXPIRATION_SECONDS:86400}
+  billing:
+    signup-credit: ${NODESHARE_BILLING_SIGNUP_CREDIT:100.00}
+  scheduling:
+    enabled: ${NODESHARE_SCHEDULING_ENABLED:true}

@@ -1,0 +1,14 @@
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+nodeshare:
+  scheduling:
+    enabled: false
+  security:
+    jwt:
+      secret: test-only-local-hmac-sha256-secret-key-at-least-32-bytes

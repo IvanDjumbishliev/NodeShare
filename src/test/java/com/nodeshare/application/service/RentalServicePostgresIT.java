@@ -26,9 +26,14 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -197,6 +202,117 @@ class RentalServicePostgresIT {
         assertThat(rentals.sumActiveAllocationsByNodeId(node.id())).isEqualTo(ResourceVector.ZERO);
         assertThat(charges.findByCustomerId(customer.id())).hasSize(2);
         assertThat(balance(customer)).isEqualByComparingTo("97.50");
+    }
+
+    @Test
+    void manyConcurrentReservationsOnMultiSlotNodeNeverExceedCapacity() throws Exception {
+        User provider = user("multi-slot-provider", CREDIT);
+        ResourceVector threeSlots = new ResourceVector(6, 3072, 30);
+        Node node = nodes.save(Node.register(provider.id(), threeSlots));
+        Offer multiSlotOffer = offer(node);
+        List<User> customers = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            customers.add(user("multi-slot-customer-" + i, CREDIT));
+        }
+
+        var ready = new CountDownLatch(customers.size());
+        var start = new CountDownLatch(1);
+        List<Boolean> outcomes = new ArrayList<>();
+        try (var executor = Executors.newFixedThreadPool(customers.size())) {
+            List<Future<Boolean>> futures = new ArrayList<>();
+            for (User customer : customers) {
+                futures.add(executor.submit(() -> tryReserveTogether(customer, multiSlotOffer, ready, start)));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<Boolean> future : futures) {
+                outcomes.add(future.get(15, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(outcomes.stream().filter(Boolean::booleanValue).count()).isEqualTo(3L);
+        assertThat(rentals.sumActiveAllocationsByNodeId(node.id())).isEqualTo(threeSlots);
+
+        List<Rental> nodeRentals = rentals.findByNodeId(node.id());
+        assertThat(nodeRentals).hasSize(3).allMatch(Rental::isActive);
+        Set<InstanceRef> instances = nodeRentals.stream()
+                .map(rental -> rental.instanceRef().orElseThrow())
+                .collect(Collectors.toSet());
+        assertThat(instances).hasSize(3).allMatch(compute::isProvisioned);
+
+        int totalCharges = customers.stream()
+                .mapToInt(customer -> charges.findByCustomerId(customer.id()).size())
+                .sum();
+        BigDecimal remainingTotal = customers.stream()
+                .map(this::balance)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(totalCharges).isEqualTo(3);
+        assertThat(remainingTotal).isEqualByComparingTo("796.25");
+    }
+
+    @Test
+    void concurrentDuplicateTerminationsReleaseCapacityAndSimulatorInstanceExactlyOnce() throws Exception {
+        User customer = user("dup-term-owner", CREDIT);
+        Node node = nodes.save(Node.register(customer.id(), CAPACITY));
+        Offer singleOffer = offer(node);
+        Rental active = service.reserve(customer.id(), request(singleOffer));
+        InstanceRef instance = active.instanceRef().orElseThrow();
+
+        int threadCount = 6;
+        var ready = new CountDownLatch(threadCount);
+        var start = new CountDownLatch(1);
+        List<Rental> results = new ArrayList<>();
+        try (var executor = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<Rental>> futures = new ArrayList<>();
+            for (int i = 0; i < threadCount; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Termination threads did not start together");
+                    }
+                    return service.terminate(customer.id(), active.id());
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<Rental> future : futures) {
+                results.add(future.get(15, TimeUnit.SECONDS));
+            }
+        }
+
+        assertThat(results).hasSize(threadCount)
+                .allMatch(rental -> rental.status() == RentalStatus.TERMINATED);
+        Set<Instant> releaseTimestamps = results.stream()
+                .map(rental -> rental.releasedAt().orElseThrow())
+                .collect(Collectors.toSet());
+        assertThat(releaseTimestamps).hasSize(1);
+        assertThat(compute.isProvisioned(instance)).isFalse();
+        assertThat(rentals.sumActiveAllocationsByNodeId(node.id())).isEqualTo(ResourceVector.ZERO);
+        assertThat(charges.findByCustomerId(customer.id())).hasSize(1);
+        assertThat(balance(customer)).isEqualByComparingTo("98.75");
+    }
+
+    @Test
+    void expirySchedulerSweepsOverdueActiveRentalsAndFreesNodeCapacity() {
+        User customer = user("scheduler-owner", CREDIT);
+        Node node = nodes.save(Node.register(customer.id(), CAPACITY));
+        Offer scheduledOffer = offer(node);
+        Rental active = service.reserve(customer.id(), request(scheduledOffer));
+        InstanceRef instance = active.instanceRef().orElseThrow();
+
+        Clock oneSecondBeforeExpiry = Clock.fixed(active.expiresAt().minusSeconds(1), ZoneOffset.UTC);
+        new RentalExpiryScheduler(rentals, transactions, oneSecondBeforeExpiry).expireDueRentals();
+        assertThat(rentals.findById(active.id()).orElseThrow().status()).isEqualTo(RentalStatus.ACTIVE);
+        assertThat(compute.isProvisioned(instance)).isTrue();
+        assertThat(rentals.sumActiveAllocationsByNodeId(node.id())).isEqualTo(CAPACITY);
+
+        Clock atExpiry = Clock.fixed(active.expiresAt(), ZoneOffset.UTC);
+        new RentalExpiryScheduler(rentals, transactions, atExpiry).expireDueRentals();
+        Rental expired = rentals.findById(active.id()).orElseThrow();
+        assertThat(expired.status()).isEqualTo(RentalStatus.EXPIRED);
+        assertThat(expired.releasedAt()).contains(active.expiresAt());
+        assertThat(compute.isProvisioned(instance)).isFalse();
+        assertThat(rentals.sumActiveAllocationsByNodeId(node.id())).isEqualTo(ResourceVector.ZERO);
     }
 
     private boolean tryReserveTogether(User user, Offer offer, CountDownLatch ready, CountDownLatch start)

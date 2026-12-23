@@ -25,6 +25,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -279,6 +280,145 @@ class MarketplaceAndRentalControllerPostgresIT {
         assertThat(tightAfterTerminate.path("availableCapacity").path("cpu").asInt()).isEqualTo(4);
         assertThat(tightAfterTerminate.path("availableCapacity").path("ramMb").asInt()).isEqualTo(4096);
         assertThat(tightAfterTerminate.path("availableCapacity").path("diskGb").asInt()).isEqualTo(40);
+    }
+
+    @Test
+    void returns404NotFoundWithStructuredErrorForMissingNodesOffersAndRentals() throws Exception {
+        String auth = registerAndLogin("user-404@nodeshare.test");
+
+        expectNotFound(patch("/api/nodes/99999"), auth, "/api/nodes/99999", "{\"status\":\"OFFLINE\"}");
+        expectNotFound(patch("/api/offers/99999"), auth, "/api/offers/99999", "{\"enabled\":false}");
+        expectNotFound(post("/api/rentals"), auth, "/api/rentals",
+                "{\"offerId\":99999,\"serviceType\":\"CONTAINER\",\"cpu\":1,\"ramMb\":512,"
+                        + "\"diskGb\":5,\"durationMinutes\":30}");
+        expectNotFound(post("/api/rentals/99999/terminate"), auth, "/api/rentals/99999/terminate", null);
+    }
+
+    @Test
+    void returns400BadRequestWithFieldErrorsForInvalidDtosPathVariablesAndQueryParameters() throws Exception {
+        String auth = registerAndLogin("user-400@nodeshare.test");
+
+        mockMvc.perform(post("/api/nodes")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cpuUnits\":-1,\"diskGb\":10}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.cpuUnits").exists())
+                .andExpect(jsonPath("$.fieldErrors.ramMb").exists());
+
+        mockMvc.perform(post("/api/offers")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nodeId\":0,\"hourlyRate\":-1.00,\"maxCpu\":1,"
+                                + "\"maxRamMb\":512,\"maxDiskGb\":5}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.nodeId").exists())
+                .andExpect(jsonPath("$.fieldErrors.hourlyRate").exists())
+                .andExpect(jsonPath("$.fieldErrors.serviceType").exists());
+
+        mockMvc.perform(post("/api/rentals")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"strategy\":\"CHEAPEST\",\"serviceType\":\"CONTAINER\",\"cpu\":-1,"
+                                + "\"ramMb\":512,\"diskGb\":5,\"durationMinutes\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.cpu").exists())
+                .andExpect(jsonPath("$.fieldErrors.durationMinutes").exists());
+
+        mockMvc.perform(patch("/api/nodes/0")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"OFFLINE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.id").exists());
+
+        mockMvc.perform(patch("/api/offers/-1")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":false}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.id").exists());
+
+        mockMvc.perform(post("/api/rentals/0/terminate").header("Authorization", auth))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.id").exists());
+
+        mockMvc.perform(get("/api/offers").param("cpu", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.cpu").exists());
+
+        mockMvc.perform(get("/api/offers").param("serviceType", "INVALID_TYPE"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.serviceType").exists());
+
+        mockMvc.perform(get("/api/offers/recommendation"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.serviceType").exists());
+    }
+
+    @Test
+    void returns401ForTamperedBearerTokenAnd409ForInsufficientBalanceWithoutSideEffects() throws Exception {
+        String tampered = "Bearer tampered.jwt.token";
+        mockMvc.perform(get("/api/nodes").header("Authorization", tampered))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/rentals")
+                        .header("Authorization", tampered)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"offerId\":1,\"serviceType\":\"CONTAINER\",\"cpu\":1,\"ramMb\":512,"
+                                + "\"diskGb\":5,\"durationMinutes\":30}"))
+                .andExpect(status().isUnauthorized());
+
+        String providerAuth = registerAndLogin("provider-409@nodeshare.test");
+        String customerAuth = registerAndLogin("customer-409@nodeshare.test");
+        long nodeId = registerNode(providerAuth, 4, 4096, 40);
+        long offerId = publishOffer(providerAuth, nodeId, "CONTAINER", "80.00", 4, 4096, 40);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("offerId", offerId);
+        payload.put("serviceType", "CONTAINER");
+        payload.put("cpu", 2);
+        payload.put("ramMb", 2048);
+        payload.put("diskGb", 20);
+        payload.put("durationMinutes", 120);
+        mockMvc.perform(post("/api/rentals")
+                        .header("Authorization", customerAuth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"));
+
+        mockMvc.perform(get("/api/rentals").header("Authorization", customerAuth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        JsonNode node = findNodeById(listOwnedNodes(providerAuth), nodeId);
+        assertThat(node.path("availableCapacity").path("cpu").asInt()).isEqualTo(4);
+        assertThat(node.path("availableCapacity").path("ramMb").asInt()).isEqualTo(4096);
+        assertThat(node.path("availableCapacity").path("diskGb").asInt()).isEqualTo(40);
+    }
+
+    private void expectNotFound(
+            MockHttpServletRequestBuilder request, String auth, String path, String body) throws Exception {
+        request.header("Authorization", auth);
+        if (body != null) {
+            request.contentType(MediaType.APPLICATION_JSON).content(body);
+        }
+        mockMvc.perform(request)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.error").value("Not Found"))
+                .andExpect(jsonPath("$.path").value(path))
+                .andExpect(jsonPath("$.message").isNotEmpty());
     }
 
     private String registerAndLogin(String email) throws Exception {

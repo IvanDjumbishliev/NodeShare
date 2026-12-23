@@ -6,9 +6,9 @@ import com.nodeshare.application.service.MarketplaceService.NodeAvailability;
 import com.nodeshare.domain.model.Node;
 import com.nodeshare.domain.model.NodeStatus;
 import com.nodeshare.domain.model.ResourceVector;
+import com.nodeshare.presentation.dto.NodeResponse;
+import com.nodeshare.presentation.dto.RegisterNodeRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.PositiveOrZero;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -41,20 +41,5 @@ public class NodeController {
     @GetMapping
     public List<NodeResponse> listOwned(@AuthenticationPrincipal AuthenticatedUser principal) {
         return marketplace.listOwnedNodes(principal.userId()).stream().map(NodeResponse::from).toList();
-    }
-
-    public record RegisterNodeRequest(
-            @NotNull @PositiveOrZero Integer cpuUnits,
-            @NotNull @PositiveOrZero Integer ramMb,
-            @NotNull @PositiveOrZero Integer diskGb,
-            NodeStatus status) {
-    }
-
-    public record NodeResponse(Long id, NodeStatus status, ResourceVector capacity, ResourceVector availableCapacity) {
-
-        private static NodeResponse from(NodeAvailability availability) {
-            Node node = availability.node();
-            return new NodeResponse(node.id(), node.status(), node.capacity(), availability.availableCapacity());
-        }
     }
 }

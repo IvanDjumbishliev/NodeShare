@@ -249,6 +249,7 @@ erDiagram
 | `GET /api/offers/recommendation` | Public | Preview an offer chosen by an allocation strategy |
 | `POST /api/nodes` | Bearer JWT | Register a provider node |
 | `GET /api/nodes` | Bearer JWT | List the caller's nodes with status and free capacity |
+| `PATCH /api/nodes/{id}` | Bearer JWT | Update the capacity or status of an owned node |
 | `POST /api/offers` | Bearer JWT | Publish an offer on an owned node |
 | `PATCH /api/offers/{id}` | Bearer JWT | Update or disable an owned offer |
 | `POST /api/rentals` | Bearer JWT | Reserve resources and record the prepaid virtual charge |
@@ -256,6 +257,13 @@ erDiagram
 | `POST /api/rentals/{id}/terminate` | Bearer JWT | Terminate an owned rental and release capacity |
 
 The API returns `201` on creation, `400` for invalid input, `401` for missing or invalid credentials, `403` when the caller lacks permission, `404` for missing resources, and `409` for conflicts such as duplicate email, insufficient capacity, or insufficient balance.
+
+### Node Updates
+
+Node updates accept any combination of `cpuUnits`, `ramMb`, `diskGb`, and `status`.
+Setting the node to `OFFLINE` removes its offers from discovery and blocks new reservations.
+Existing rentals continue until termination or expiry. Capacity cannot be reduced below active
+allocations or the limits of enabled offers.
 
 ### Rental State Machine
 

@@ -226,6 +226,32 @@ class MarketplaceAndRentalControllerPostgresIT {
         assertThat(tightWhileActive.path("availableCapacity").path("ramMb").asInt()).isZero();
         assertThat(tightWhileActive.path("availableCapacity").path("diskGb").asInt()).isZero();
 
+        mockMvc.perform(patch("/api/nodes/" + tightNodeId)
+                        .header("Authorization", outsiderAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"OFFLINE\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch("/api/nodes/" + tightNodeId)
+                        .header("Authorization", providerAuth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"cpuUnits\":1}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(patch("/api/nodes/" + tightNodeId)
+                        .header("Authorization", providerAuth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cpuUnits\":4,\"diskGb\":40,\"ramMb\":4096,\"status\":\"OFFLINE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("OFFLINE"))
+                .andExpect(jsonPath("$.capacity.cpu").value(4))
+                .andExpect(jsonPath("$.capacity.ramMb").value(4096));
+        reservePayload.remove("strategy");
+        reservePayload.put("offerId", exactFitOfferId);
+        reservePayload.put("cpu", 1);
+        reservePayload.put("ramMb", 1024);
+        reservePayload.put("diskGb", 10);
+        mockMvc.perform(post("/api/rentals").header("Authorization", customerAuth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reservePayload)))
+                .andExpect(status().isConflict());
+
         mockMvc.perform(get("/api/rentals").header("Authorization", customerAuth))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
@@ -250,9 +276,9 @@ class MarketplaceAndRentalControllerPostgresIT {
 
         JsonNode nodesAfterTerminate = listOwnedNodes(providerAuth);
         JsonNode tightAfterTerminate = findNodeById(nodesAfterTerminate, tightNodeId);
-        assertThat(tightAfterTerminate.path("availableCapacity").path("cpu").asInt()).isEqualTo(2);
-        assertThat(tightAfterTerminate.path("availableCapacity").path("ramMb").asInt()).isEqualTo(2048);
-        assertThat(tightAfterTerminate.path("availableCapacity").path("diskGb").asInt()).isEqualTo(20);
+        assertThat(tightAfterTerminate.path("availableCapacity").path("cpu").asInt()).isEqualTo(4);
+        assertThat(tightAfterTerminate.path("availableCapacity").path("ramMb").asInt()).isEqualTo(4096);
+        assertThat(tightAfterTerminate.path("availableCapacity").path("diskGb").asInt()).isEqualTo(40);
     }
 
     private String registerAndLogin(String email) throws Exception {

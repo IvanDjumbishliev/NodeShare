@@ -8,12 +8,16 @@ import com.nodeshare.domain.model.NodeStatus;
 import com.nodeshare.domain.model.ResourceVector;
 import com.nodeshare.presentation.dto.NodeResponse;
 import com.nodeshare.presentation.dto.RegisterNodeRequest;
+import com.nodeshare.presentation.dto.UpdateNodeRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -41,5 +45,12 @@ public class NodeController {
     @GetMapping
     public List<NodeResponse> listOwned(@AuthenticationPrincipal AuthenticatedUser principal) {
         return marketplace.listOwnedNodes(principal.userId()).stream().map(NodeResponse::from).toList();
+    }
+
+    @PatchMapping("/{id}")
+    public NodeResponse update(@AuthenticationPrincipal AuthenticatedUser principal, @PathVariable @Positive Long id,
+            @Valid @RequestBody UpdateNodeRequest request) {
+        return NodeResponse.from(marketplace.updateNode(
+                principal.userId(), id, request.cpuUnits(), request.ramMb(), request.diskGb(), request.status()));
     }
 }

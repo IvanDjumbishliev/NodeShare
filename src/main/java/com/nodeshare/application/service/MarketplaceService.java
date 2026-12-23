@@ -51,6 +51,28 @@ public class MarketplaceService {
         return nodes.save(Node.register(providerId, capacity, status));
     }
 
+    @Transactional
+    public NodeAvailability updateNode(Long providerId, Long nodeId, Integer cpuUnits, Integer ramMb,
+            Integer diskGb, NodeStatus status) {
+        Node node = lockOwnedNode(providerId, nodeId);
+        ResourceVector allocated = rentals.sumActiveAllocationsByNodeId(nodeId);
+        if (cpuUnits != null || ramMb != null || diskGb != null) {
+            ResourceVector current = node.capacity();
+            node.updateCapacity(new ResourceVector(
+                    cpuUnits == null ? current.cpu() : cpuUnits,
+                    ramMb == null ? current.ramMb() : ramMb,
+                    diskGb == null ? current.diskGb() : diskGb), allocated);
+            offers.findByNodeId(nodeId).stream()
+                    .filter(Offer::isEnabled)
+                    .forEach(offer -> requireOfferFitsNode(offer, node));
+        }
+        if (status != null) {
+            node.changeStatus(status);
+        }
+        Node updated = nodes.save(node);
+        return new NodeAvailability(updated, updated.availableCapacity(allocated));
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<NodeAvailability> listOwnedNodes(Long providerId) {
         requireProvider(providerId);

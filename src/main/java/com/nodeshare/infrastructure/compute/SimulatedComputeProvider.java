@@ -5,26 +5,27 @@ import com.nodeshare.domain.exception.DomainValidationException;
 import com.nodeshare.domain.exception.InvalidRentalStateException;
 import com.nodeshare.domain.model.InstanceRef;
 import com.nodeshare.domain.model.Rental;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /**
- * In-memory simulated {@link ComputeProvider} generating deterministic {@code sim-<rentalId>-<uuid>} references.
+ * In-memory simulated {@link ComputeProvider} generating unique {@code sim-<rentalId>-<uuid>} references.
  */
 @Component
 public class SimulatedComputeProvider implements ComputeProvider {
 
     private static final String INSTANCE_PREFIX = "sim-";
 
-    private final Set<InstanceRef> activeInstances = ConcurrentHashMap.newKeySet();
+    private final Map<Long, InstanceRef> activeByRentalId = new HashMap<>();
 
     public SimulatedComputeProvider() {
     }
 
     @Override
-    public InstanceRef provision(Rental rental) {
+    public synchronized InstanceRef provision(Rental rental) {
         if (rental == null) {
             throw new DomainValidationException("Rental must not be null");
         }
@@ -34,17 +35,32 @@ public class SimulatedComputeProvider implements ComputeProvider {
         if (!rental.isActive()) {
             throw new InvalidRentalStateException("Cannot provision instance for a non-active rental");
         }
-        InstanceRef instanceRef = new InstanceRef(INSTANCE_PREFIX + rental.id() + "-" + UUID.randomUUID());
-        activeInstances.add(instanceRef);
-        return instanceRef;
+
+        InstanceRef trackedRef = activeByRentalId.get(rental.id());
+        Optional<InstanceRef> assignedRef = rental.instanceRef();
+        if (assignedRef.isPresent()) {
+            InstanceRef existingRef = assignedRef.get();
+            if (trackedRef == null) {
+                activeByRentalId.put(rental.id(), existingRef);
+                return existingRef;
+            }
+            if (!trackedRef.equals(existingRef)) {
+                throw new InvalidRentalStateException(
+                        "Rental " + rental.id() + " is already provisioned with a different instance reference");
+            }
+            return trackedRef;
+        }
+
+        return activeByRentalId.computeIfAbsent(
+                rental.id(), id -> new InstanceRef(INSTANCE_PREFIX + id + "-" + UUID.randomUUID()));
     }
 
     @Override
-    public void release(InstanceRef instanceRef) {
+    public synchronized void release(InstanceRef instanceRef) {
         if (instanceRef == null) {
             throw new DomainValidationException("Instance reference must not be null");
         }
-        activeInstances.remove(instanceRef);
+        activeByRentalId.values().remove(instanceRef);
     }
 
     /**
@@ -53,7 +69,7 @@ public class SimulatedComputeProvider implements ComputeProvider {
      * @param instanceRef the instance reference to inspect
      * @return {@code true} if currently tracked as active
      */
-    public boolean isProvisioned(InstanceRef instanceRef) {
-        return instanceRef != null && activeInstances.contains(instanceRef);
+    public synchronized boolean isProvisioned(InstanceRef instanceRef) {
+        return instanceRef != null && activeByRentalId.containsValue(instanceRef);
     }
 }

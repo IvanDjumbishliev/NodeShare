@@ -1,19 +1,18 @@
 package com.nodeshare.presentation;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.nodeshare.application.port.AuthenticatedUser;
 import com.nodeshare.application.service.MarketplaceService;
 import com.nodeshare.domain.allocation.AllocationRequest;
 import com.nodeshare.domain.allocation.AllocationStrategyType;
-import com.nodeshare.domain.allocation.OfferCandidate;
 import com.nodeshare.domain.exception.InsufficientCapacityException;
 import com.nodeshare.domain.model.Offer;
 import com.nodeshare.domain.model.ResourceVector;
 import com.nodeshare.domain.model.ServiceType;
+import com.nodeshare.presentation.dto.OfferResponse;
+import com.nodeshare.presentation.dto.PublishOfferRequest;
+import com.nodeshare.presentation.dto.UpdateOfferRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
-import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -72,35 +71,5 @@ public class OfferController {
                 maxHourlyRate);
         return marketplace.recommend(request, strategy).map(OfferResponse::from)
                 .orElseThrow(() -> new InsufficientCapacityException("No matching offer found"));
-    }
-
-    public record PublishOfferRequest(
-            @NotNull @Positive Long nodeId,
-            @NotNull ServiceType serviceType,
-            @NotNull @PositiveOrZero BigDecimal hourlyRate,
-            @NotNull @PositiveOrZero Integer maxCpu,
-            @NotNull @PositiveOrZero Integer maxRamMb,
-            @NotNull @PositiveOrZero Integer maxDiskGb) {
-    }
-
-    public record UpdateOfferRequest(
-            @PositiveOrZero BigDecimal hourlyRate,
-            @PositiveOrZero Integer maxCpu,
-            @PositiveOrZero Integer maxRamMb,
-            @PositiveOrZero Integer maxDiskGb,
-            Boolean enabled) {
-    }
-
-    public record OfferResponse(Long id, Long nodeId, ServiceType serviceType, BigDecimal hourlyRate, boolean enabled,
-            ResourceVector maxResources, @JsonInclude(JsonInclude.Include.NON_NULL) ResourceVector availableResources) {
-
-        private static OfferResponse from(Offer offer, ResourceVector available) {
-            return new OfferResponse(offer.id(), offer.nodeId(), offer.serviceType(), offer.hourlyRate(),
-                    offer.isEnabled(), offer.maxResources(), available);
-        }
-
-        private static OfferResponse from(OfferCandidate candidate) {
-            return from(candidate.offer(), MarketplaceService.rentableResources(candidate));
-        }
     }
 }

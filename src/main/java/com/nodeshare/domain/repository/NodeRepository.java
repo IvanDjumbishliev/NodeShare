@@ -27,7 +27,8 @@ public interface NodeRepository {
     Optional<Node> findById(Long id);
 
     /**
-     * Finds a node by identifier and locks the row for the rest of the transaction.
+     * Finds a node by identifier and locks the row for the rest of the caller's active transaction.
+     * Reloads committed state even if the row was read earlier in the transaction.
      *
      * @param id the node identifier
      * @return the locked node, or empty if none exists

@@ -3,6 +3,8 @@ package com.nodeshare.infrastructure.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.nodeshare.domain.exception.DuplicateResourceException;
+import com.nodeshare.domain.exception.StaleResourceException;
 import com.nodeshare.domain.model.InstanceRef;
 import com.nodeshare.domain.model.Node;
 import com.nodeshare.domain.model.NodeMetric;
@@ -32,10 +34,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -119,7 +122,7 @@ class RepositoryAdaptersPostgresIT {
                 .isEqualByComparingTo("72.50");
 
         assertThrows(
-                DataIntegrityViolationException.class,
+                DuplicateResourceException.class,
                 () -> userRepository.save(User.register("alice@example.test", "another-hash")));
     }
 
@@ -148,8 +151,39 @@ class RepositoryAdaptersPostgresIT {
 
         staleCopy.changeStatus(NodeStatus.OFFLINE);
         assertThrows(
-                ObjectOptimisticLockingFailureException.class,
+                StaleResourceException.class,
                 () -> nodeRepository.save(staleCopy));
+    }
+
+    @Test
+    void reloadsPreloadedUsersAndVersionedNodesWhenLocking() {
+        User user = userRepository.save(User.register("refresh@nodeshare.test", "hash"));
+        Node node = nodeRepository.save(Node.register(user.id(), new ResourceVector(8, 16384, 500)));
+        TransactionTemplate concurrent = new TransactionTemplate(transactionTemplate.getTransactionManager());
+        concurrent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        transactionTemplate.executeWithoutResult(outer -> {
+            assertThat(userRepository.findById(user.id()).orElseThrow().virtualBalance()).isEqualByComparingTo("0.00");
+            assertThat(nodeRepository.findById(node.id()).orElseThrow().version()).isZero();
+
+            concurrent.executeWithoutResult(inner -> {
+                jdbcTemplate.update("UPDATE users SET virtual_balance = 37.00 WHERE id = ?", user.id());
+                jdbcTemplate.update("UPDATE nodes SET cpu_units = 16, version = 1 WHERE id = ?", node.id());
+            });
+
+            User lockedUser = userRepository.findByIdForUpdate(user.id()).orElseThrow();
+            Node lockedNode = nodeRepository.findByIdForUpdate(node.id()).orElseThrow();
+            assertThat(lockedUser.virtualBalance()).isEqualByComparingTo("37.00");
+            assertThat(lockedNode.version()).isEqualTo(1L);
+            assertThat(lockedNode.capacity().cpu()).isEqualTo(16);
+        });
+    }
+
+    @Test
+    void lockingReadsRequireAnExistingTransaction() {
+        assertThrows(IllegalTransactionStateException.class, () -> userRepository.findByIdForUpdate(1L));
+        assertThrows(IllegalTransactionStateException.class, () -> nodeRepository.findByIdForUpdate(1L));
+        assertThrows(IllegalTransactionStateException.class, () -> rentalRepository.findByIdForUpdate(1L));
     }
 
     @Test
@@ -339,9 +373,12 @@ class RepositoryAdaptersPostgresIT {
         assertThat(transactionRepository.findByCustomerId(customer.id())).hasSize(1);
 
         assertThrows(
-                DataIntegrityViolationException.class,
+                DuplicateResourceException.class,
                 () -> transactionRepository.save(
                         Transaction.charge(rental.id(), new BigDecimal("1.50"), t0.plusSeconds(5))));
+        assertThrows(
+                DataIntegrityViolationException.class,
+                () -> transactionRepository.save(Transaction.charge(Long.MAX_VALUE, new BigDecimal("1.50"), t0)));
 
         nodeMetricRepository.save(NodeMetric.record(
                 node.id(), t0, NodeStatus.ONLINE, new BigDecimal("18.50"), 2048));

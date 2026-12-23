@@ -1,13 +1,17 @@
 package com.nodeshare.infrastructure.persistence.adapter;
 
 import com.nodeshare.domain.exception.DomainValidationException;
+import com.nodeshare.domain.exception.DuplicateResourceException;
 import com.nodeshare.domain.model.User;
 import com.nodeshare.domain.repository.UserRepository;
 import com.nodeshare.infrastructure.persistence.entity.UserEntity;
 import com.nodeshare.infrastructure.persistence.mapper.UserEntityMapper;
 import com.nodeshare.infrastructure.persistence.repository.JpaUserRepository;
+import jakarta.persistence.EntityManager;
 import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -20,9 +24,13 @@ public class UserRepositoryAdapter implements UserRepository {
     private final JpaUserRepository jpaUserRepository;
     private final UserEntityMapper mapper;
 
-    public UserRepositoryAdapter(JpaUserRepository jpaUserRepository, UserEntityMapper mapper) {
+    private final EntityManager entityManager;
+
+    public UserRepositoryAdapter(
+            JpaUserRepository jpaUserRepository, UserEntityMapper mapper, EntityManager entityManager) {
         this.jpaUserRepository = jpaUserRepository;
         this.mapper = mapper;
+        this.entityManager = entityManager;
     }
 
     @Override
@@ -31,8 +39,15 @@ public class UserRepositoryAdapter implements UserRepository {
         if (user == null) {
             throw new DomainValidationException("User must not be null");
         }
-        UserEntity saved = jpaUserRepository.saveAndFlush(mapper.toEntity(user));
-        return mapper.toDomain(saved);
+        try {
+            UserEntity saved = jpaUserRepository.saveAndFlush(mapper.toEntity(user));
+            return mapper.toDomain(saved);
+        } catch (DataIntegrityViolationException failure) {
+            if (PersistenceSupport.violatesUniqueConstraint(failure, "uq_users_email")) {
+                throw new DuplicateResourceException("A user with this email already exists");
+            }
+            throw failure;
+        }
     }
 
     @Override
@@ -44,12 +59,12 @@ public class UserRepositoryAdapter implements UserRepository {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<User> findByIdForUpdate(Long id) {
         if (id == null) {
             return Optional.empty();
         }
-        return jpaUserRepository.findByIdForUpdate(id).map(mapper::toDomain);
+        return PersistenceSupport.findFreshForUpdate(entityManager, UserEntity.class, id).map(mapper::toDomain);
     }
 
     @Override

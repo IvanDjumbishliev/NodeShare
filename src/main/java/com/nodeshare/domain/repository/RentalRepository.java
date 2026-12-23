@@ -30,7 +30,8 @@ public interface RentalRepository {
     Optional<Rental> findById(Long id);
 
     /**
-     * Finds a rental by identifier and locks the row for the rest of the transaction.
+     * Finds a rental by identifier and locks the row for the rest of the caller's active transaction.
+     * Reloads committed state even if the row was read earlier in the transaction.
      *
      * @param id the rental identifier
      * @return the locked rental, or empty if none exists

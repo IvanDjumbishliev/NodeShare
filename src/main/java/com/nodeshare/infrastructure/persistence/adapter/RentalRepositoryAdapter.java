@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -64,12 +65,12 @@ public class RentalRepositoryAdapter implements RentalRepository {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<Rental> findByIdForUpdate(Long id) {
         if (id == null) {
             return Optional.empty();
         }
-        return jpaRentalRepository.findByIdForUpdate(id).map(mapper::toDomain);
+        return PersistenceSupport.findFreshForUpdate(entityManager, RentalEntity.class, id).map(mapper::toDomain);
     }
 
     @Override

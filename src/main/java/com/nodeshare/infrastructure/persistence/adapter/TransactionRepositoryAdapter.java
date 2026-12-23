@@ -1,6 +1,7 @@
 package com.nodeshare.infrastructure.persistence.adapter;
 
 import com.nodeshare.domain.exception.DomainValidationException;
+import com.nodeshare.domain.exception.DuplicateResourceException;
 import com.nodeshare.domain.model.Transaction;
 import com.nodeshare.domain.model.TransactionType;
 import com.nodeshare.domain.repository.TransactionRepository;
@@ -11,6 +12,7 @@ import com.nodeshare.infrastructure.persistence.repository.JpaTransactionReposit
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,9 +43,16 @@ public class TransactionRepositoryAdapter implements TransactionRepository {
             throw new DomainValidationException("Transaction must not be null");
         }
         RentalEntity rentalRef = entityManager.getReference(RentalEntity.class, transaction.rentalId());
-        TransactionEntity saved = jpaTransactionRepository.saveAndFlush(
-                mapper.toEntity(transaction, rentalRef));
-        return mapper.toDomain(saved);
+        try {
+            TransactionEntity saved = jpaTransactionRepository.saveAndFlush(
+                    mapper.toEntity(transaction, rentalRef));
+            return mapper.toDomain(saved);
+        } catch (DataIntegrityViolationException failure) {
+            if (PersistenceSupport.violatesUniqueConstraint(failure, "uq_transactions_rental_type")) {
+                throw new DuplicateResourceException("A charge already exists for this rental");
+            }
+            throw failure;
+        }
     }
 
     @Override

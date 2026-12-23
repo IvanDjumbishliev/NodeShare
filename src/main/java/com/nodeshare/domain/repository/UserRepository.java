@@ -25,7 +25,8 @@ public interface UserRepository {
     Optional<User> findById(Long id);
 
     /**
-     * Finds a user by identifier and locks the row for the rest of the transaction.
+     * Finds a user by identifier and locks the row for the rest of the caller's active transaction.
+     * Reloads committed state even if the row was read earlier in the transaction.
      *
      * @param id the user identifier
      * @return the locked user, or empty if none exists

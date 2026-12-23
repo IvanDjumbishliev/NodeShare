@@ -1,6 +1,7 @@
 package com.nodeshare.infrastructure.persistence.adapter;
 
 import com.nodeshare.domain.exception.DomainValidationException;
+import com.nodeshare.domain.exception.StaleResourceException;
 import com.nodeshare.domain.model.Node;
 import com.nodeshare.domain.repository.NodeRepository;
 import com.nodeshare.infrastructure.persistence.entity.NodeEntity;
@@ -11,7 +12,9 @@ import jakarta.persistence.EntityManager;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -41,8 +44,12 @@ public class NodeRepositoryAdapter implements NodeRepository {
             throw new DomainValidationException("Node must not be null");
         }
         UserEntity ownerRef = entityManager.getReference(UserEntity.class, node.ownerId());
-        NodeEntity saved = jpaNodeRepository.saveAndFlush(mapper.toEntity(node, ownerRef));
-        return mapper.toDomain(saved);
+        try {
+            NodeEntity saved = jpaNodeRepository.saveAndFlush(mapper.toEntity(node, ownerRef));
+            return mapper.toDomain(saved);
+        } catch (OptimisticLockingFailureException failure) {
+            throw new StaleResourceException("Node changed or was removed before the update", failure);
+        }
     }
 
     @Override
@@ -54,12 +61,12 @@ public class NodeRepositoryAdapter implements NodeRepository {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.MANDATORY)
     public Optional<Node> findByIdForUpdate(Long id) {
         if (id == null) {
             return Optional.empty();
         }
-        return jpaNodeRepository.findByIdForUpdate(id).map(mapper::toDomain);
+        return PersistenceSupport.findFreshForUpdate(entityManager, NodeEntity.class, id).map(mapper::toDomain);
     }
 
     @Override

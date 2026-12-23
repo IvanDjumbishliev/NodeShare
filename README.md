@@ -2,8 +2,9 @@
 
 A marketplace for shared computing resources connecting providers with spare capacity to customers seeking affordable hosting, storage, or compute services.
 
-> **Project Status:** Plan phase (TUES 11V — Ivan Dzhumbishliev, December 2026).  
-> The required release implements a working marketplace with simulated infrastructure and virtual billing. A private Docker lab adapter is a stretch goal; public hosting, real payments, and arbitrary untrusted workloads are out of scope.
+> **Project:** TUES 11V · Ivan Dzhumbishliev · December 2026
+>
+> V1 exposes the marketplace through a REST API and simulates infrastructure and billing. The web frontend and private Docker runtime adapter are optional extensions.
 
 ---
 
@@ -16,8 +17,8 @@ A marketplace for shared computing resources connecting providers with spare cap
 - [REST API & Rental Lifecycle](#rest-api--rental-lifecycle)
 - [Tech Stack](#tech-stack)
 - [Setup & Running](#setup--running)
+- [Local Demo](#local-demo)
 - [Testing](#testing)
-- [Project Phases](#project-phases)
 
 ---
 
@@ -53,7 +54,7 @@ NodeShare uses a **layered modular monolith** instead of microservices to minimi
 
 ```mermaid
 flowchart TD
-    UI["Web UI<br/>(React / TypeScript or server-rendered UI - provisional)"]
+    UI["HTTP client<br/>curl, API client, or future web UI"]
     Pres["Presentation Layer<br/>REST controllers, DTOs, validation, authorization"]
     App["Application / Domain Layer<br/>MarketplaceService | RentalService | BillingService<br/>AllocationStrategy | ResourceVector | Rental lifecycle"]
     PersPort["Persistence Port + Adapter<br/>Repository interfaces & Spring Data JPA / Hibernate"]
@@ -61,7 +62,7 @@ flowchart TD
     DB[("PostgreSQL<br/>Relational data + ACID transactions")]
     Docker["Private Docker Lab (optional)<br/>Approved workloads only"]
 
-    UI -->|HTTPS / JSON| Pres
+    UI -->|HTTP / JSON| Pres
     Pres --> App
     App --> PersPort
     App --> InfraPort
@@ -83,57 +84,68 @@ flowchart TD
 ```mermaid
 classDiagram
     class RentalService {
-        -AllocationStrategy allocation
-        -ComputeProvider provider
-        +create(request) Rental
+        +reserve(customerId, request) Rental
+    }
+
+    class MarketplaceService {
+        +recommend(request, strategy) Optional~OfferCandidate~
+    }
+
+    class RentalTransactions {
+        +reserve(customerId, offerId, request, durationMinutes) Rental
     }
 
     class AllocationStrategy {
         <<interface>>
-        +select(candidates, request) Node
+        +type() AllocationStrategyType
+        +select(candidates, request) Optional~OfferCandidate~
     }
 
     class CheapestStrategy {
-        +select(candidates, request) Node
+        +type() AllocationStrategyType
+        +select(candidates, request) Optional~OfferCandidate~
     }
 
     class BestFitStrategy {
-        +select(candidates, request) Node
+        +type() AllocationStrategyType
+        +select(candidates, request) Optional~OfferCandidate~
     }
 
     class ComputeProvider {
         <<interface>>
         +provision(rental) InstanceRef
-        +release(instance) void
+        +release(instanceRef) void
     }
 
     class SimulatedComputeProvider {
         +provision(rental) InstanceRef
-        +release(instance) void
+        +release(instanceRef) void
     }
 
     class DockerComputeProvider {
         <<optional>>
         +provision(rental) InstanceRef
-        +release(instance) void
+        +release(instanceRef) void
     }
 
-    RentalService --> AllocationStrategy
-    RentalService --> ComputeProvider
+    RentalService --> MarketplaceService
+    RentalService --> RentalTransactions
+    MarketplaceService --> AllocationStrategy
+    RentalTransactions --> ComputeProvider
     AllocationStrategy <|.. CheapestStrategy
     AllocationStrategy <|.. BestFitStrategy
     ComputeProvider <|.. SimulatedComputeProvider
     ComputeProvider <|.. DockerComputeProvider
 ```
 
-### Pattern Rationale & Planned Code Locations
+### Pattern Rationale & Code Locations
 
-| Pattern / Principle | Rationale | Planned Package / Location |
+| Pattern / Principle | Rationale | Package / Location |
 | :--- | :--- | :--- |
-| **Strategy** (`AllocationStrategy`) | Separates candidate eligibility filtering from ranking algorithms (`CheapestStrategy` by price, `BestFitStrategy` by remaining capacity). New strategies can be registered and injected without modifying the rental workflow. | `src/main/java/com/nodeshare/domain/allocation/` (`AllocationStrategy`, `CheapestStrategy`, `BestFitStrategy`) |
-| **Adapter** (`ComputeProvider`) | Decouples rental orchestration from provisioning backends. `SimulatedComputeProvider` provides deterministic behavior for repeatable tests; an optional `DockerComputeProvider` adapts the same contract to a controlled Docker runtime without leaking Docker APIs into the core. | `src/main/java/com/nodeshare/application/port/ComputeProvider.java`<br/>`src/main/java/com/nodeshare/infrastructure/compute/` |
-| **Repository Ports & SOLID** | Isolates storage behind small domain-facing interfaces, separates allocation, billing, and persistence concerns, and favors constructor injection and composition over deep inheritance. | `src/main/java/com/nodeshare/application/service/` (`RentalService`, `MarketplaceService`, `BillingService`)<br/>`src/main/java/com/nodeshare/domain/repository/`<br/>`src/main/java/com/nodeshare/infrastructure/persistence/` |
-| **Presentation & DTOs** | Handles HTTP routing, request validation, and ownership/authorization checks cleanly at the boundary. | `src/main/java/com/nodeshare/presentation/` |
+| **Strategy** (`AllocationStrategy`) | Separates candidate eligibility filtering (`OfferEligibilityPolicy`) from ranking algorithms (`CheapestStrategy` by price, `BestFitStrategy` by remaining capacity). New strategies can be registered and injected without modifying the rental workflow. | `src/main/java/com/nodeshare/domain/allocation/` (`AllocationStrategy`, `AllocationStrategyType`, `AllocationRequest`, `OfferCandidate`, `OfferEligibilityPolicy`, `CheapestStrategy`, `BestFitStrategy`) |
+| **Adapter** (`ComputeProvider`) | Decouples rental orchestration from provisioning backends. `SimulatedComputeProvider` returns the same reference for repeated provisioning of an active rental; an optional `DockerComputeProvider` adapts the same contract to a controlled Docker runtime without leaking Docker APIs into the core. | `src/main/java/com/nodeshare/application/port/ComputeProvider.java`<br/>`src/main/java/com/nodeshare/infrastructure/compute/SimulatedComputeProvider.java` |
+| **Repository Ports & SOLID** | Isolates storage behind small domain-facing interfaces, separates authentication, allocation, billing, and persistence concerns, and favors constructor injection and composition over deep inheritance. | `src/main/java/com/nodeshare/application/service/` (`AuthService`, `RentalService`, `MarketplaceService`, `BillingService`)<br/>`src/main/java/com/nodeshare/domain/repository/`<br/>`src/main/java/com/nodeshare/infrastructure/persistence/` |
+| **Presentation & DTOs** | Handles HTTP routing, request validation, exception mapping, and ownership/authorization checks cleanly at the boundary. | `src/main/java/com/nodeshare/presentation/` (REST controllers, `ApiExceptionHandler`, `dto/`)<br/>`src/main/java/com/nodeshare/infrastructure/security/SecurityConfig.java` |
 
 ---
 
@@ -218,44 +230,45 @@ erDiagram
 
 - **Shared Node Capacity:** One node can back multiple offers; active rentals across all offers on a node cannot exceed the node's total capacity.
 - **Atomic Reservation:** During rental creation, the service locks the target `nodes` row and customer `users` row in a consistent order, rechecks active allocations and available virtual balance, and inserts the `rentals` row plus debit `transactions` row in a single ACID transaction.
-- **Idempotent Release:** On termination or expiry, the `rentals` row is locked so capacity is released at most once and duplicate charges or refunds cannot occur.
+- **Idempotent Release:** On termination or expiry, the node and then the rental are locked so capacity is released at most once.
 - **Database Constraints:** Non-negative capacity and price check constraints, positive duration checks, decimal monetary types, `UNIQUE(rental_id, type)` on `transactions`, UTC timestamps, and indexes on rental `(status, expires_at)` and offer `service_type`.
 
 ---
 
 ## REST API & Rental Lifecycle
 
-### Initial API Contract
+### REST API Contract & Auth Guards
 
-Authenticated endpoints enforce server-side ownership checks and DTO validation.
+`SecurityConfig` configures stateless HS256 JWT authentication. Public endpoints are permitted without a token; all other endpoints require `Authorization: Bearer <accessToken>` and server-side ownership/validation checks.
 
-| Method & Path | Purpose |
-| :--- | :--- |
-| `POST /api/auth/register` | Create a new user account |
-| `POST /api/auth/login` | Authenticate user |
-| `POST /api/nodes` | Register a provider compute node |
-| `POST /api/offers` | Publish a resource offer for an owned node |
-| `GET /api/offers` | Browse and filter available offers |
-| `PATCH /api/offers/{id}` | Update or disable an owned offer |
-| `POST /api/rentals` | Reserve resources and record prepaid virtual charge |
-| `GET /api/rentals` | List the authenticated user's rentals |
-| `POST /api/rentals/{id}/terminate` | Terminate an owned rental and release capacity |
+| Method & Path | Auth | Purpose |
+| :--- | :--- | :--- |
+| `POST /api/auth/register` | Public | Create an account and return its profile and virtual balance |
+| `POST /api/auth/login` | Public | Return `accessToken`, `tokenType`, and `expiresIn` |
+| `GET /api/offers` | Public | Browse and filter available offers |
+| `GET /api/offers/recommendation` | Public | Preview an offer chosen by an allocation strategy |
+| `POST /api/nodes` | Bearer JWT | Register a provider node |
+| `GET /api/nodes` | Bearer JWT | List the caller's nodes with status and free capacity |
+| `POST /api/offers` | Bearer JWT | Publish an offer on an owned node |
+| `PATCH /api/offers/{id}` | Bearer JWT | Update or disable an owned offer |
+| `POST /api/rentals` | Bearer JWT | Reserve resources and record the prepaid virtual charge |
+| `GET /api/rentals` | Bearer JWT | List the caller's rentals |
+| `POST /api/rentals/{id}/terminate` | Bearer JWT | Terminate an owned rental and release capacity |
 
-**HTTP Status Codes:** `201` on creation, `400` on invalid input, `401`/`403` on authentication or authorization failures, `404` on missing resources, and `409` on capacity or virtual balance conflicts.
+The API returns `201` on creation, `400` for invalid input, `401` for missing or invalid credentials, `403` when the caller lacks permission, `404` for missing resources, and `409` for conflicts such as duplicate email, insufficient capacity, or insufficient balance.
 
 ### Rental State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REQUESTED
-    REQUESTED --> ACTIVE : Capacity & balance validated
-    REQUESTED --> REJECTED : Insufficient capacity / funds or invalid node
+    [*] --> ACTIVE : Request validated, capacity & balance committed
     ACTIVE --> TERMINATED : Customer terminates (idempotent)
     ACTIVE --> EXPIRED : Duration elapsed
 ```
 
-- In the simulator, valid reservations transition immediately to `ACTIVE`.
-- `REJECTED` requests never reserve capacity or deduct virtual balance.
+- `REQUESTED` and `REJECTED` are **transient** pre-persistence outcomes, not stored `RentalStatus` values (`RentalStatus` and the `rentals` table only persist `ACTIVE`, `TERMINATED`, and `EXPIRED`).
+- Requests that fail validation or capacity/balance checks are rejected (`400`/`409`) before any `rentals` row is inserted, so they never reserve capacity or deduct virtual balance.
+- Valid reservations are persisted directly as `ACTIVE` and provisioned via `ComputeProvider`.
 - Fixed-duration virtual charges are prepaid in full; early termination releases capacity immediately without a refund in V1.
 
 ---
@@ -266,7 +279,7 @@ stateDiagram-v2
 - **Database & Migrations:** PostgreSQL, Flyway
 - **Build & Testing:** Maven Wrapper (`./mvnw`), JUnit 5, Mockito
 - **Containers & CI:** Docker Compose, GitHub Actions
-- **Frontend (Provisional):** React / TypeScript or server-rendered UI (REST API prioritized first)
+- **Optional client:** A frontend can use the same REST API
 
 ---
 
@@ -277,37 +290,19 @@ stateDiagram-v2
 - Docker & Docker Compose (for containerized app + PostgreSQL 16 startup and Testcontainers `*IT` verification)
 - Java 21+ (compiled targeting Java 21 via `--release 21`; verified on JDK 21–25 with `./mvnw`)
 
-### Configuration
+### Configuration and startup
 
-Secrets and environment-specific settings must be supplied via environment variables (never committed to Git). Copy [`.env.example`](.env.example) to `.env` (excluded via `.gitignore`) and set local values before running:
-
-```bash
-cp .env.example .env
-```
-
-Key variables in `.env`:
-
-```bash
-POSTGRES_DB=nodeshare
-POSTGRES_USER=nodeshare
-POSTGRES_PASSWORD=change_me_locally
-POSTGRES_HOST_PORT=5433
-JWT_SECRET=replace_with_a_strong_local_secret_min_32_bytes
-SERVER_PORT=8080
-```
-
-> `JWT_SECRET` must be at least **32 UTF-8 bytes** for HMAC-SHA256 (`HS256`) signing. PostgreSQL maps to host port `5433` by default (`POSTGRES_HOST_PORT`) to avoid colliding with a host PostgreSQL instance on `5432`.
-
-### Run with Docker Compose
-
-Build the multi-stage container image, start PostgreSQL `16-alpine` with healthchecks, apply Flyway migrations (`V1__init_schema.sql`), and boot the Spring Boot application from a fresh clone:
+Copy [`.env.example`](.env.example) to `.env` and replace `POSTGRES_PASSWORD`, `DB_PASSWORD`, and `JWT_SECRET` with local values. Use the same database password for both database variables. Generate a local secret with `openssl rand -hex 32`. The app requires a JWT secret of at least 32 UTF-8 bytes.
 
 ```bash
 cp .env.example .env
+# Edit .env to replace its placeholder secrets.
 docker compose up --build
 ```
 
-Once healthy, the REST API listens on `http://localhost:8080` (or `SERVER_PORT`).
+Compose starts PostgreSQL, waits for its health check, and starts the app. Flyway applies the schema on startup. The API is ready when the app logs `Started NodeShareApplication`. It listens on the host's `SERVER_PORT` (default `8080`). PostgreSQL uses `POSTGRES_HOST_PORT` (default `5433`).
+
+Signup credit defaults to zero. The sample `.env` explicitly sets `NODESHARE_BILLING_SIGNUP_CREDIT=100.00` so users can try virtual rentals in a local demo.
 
 ### Build Locally with Maven Wrapper
 
@@ -317,21 +312,65 @@ Once healthy, the REST API listens on `http://localhost:8080` (or `SERVER_PORT`)
 
 ---
 
+## Local Demo
+
+Run the following Bash commands with `curl` and `jq` after starting the stack with the sample signup credit. The account acts as a provider and a customer.
+
+```bash
+set -euo pipefail
+
+API=http://localhost:8080/api
+EMAIL="demo-$(date +%s)@nodeshare.local"
+CREDENTIALS=$(jq -n --arg email "$EMAIL" --arg password 'DemoPassword123!' \
+  '{email: $email, password: $password}')
+
+curl -fsS "$API/auth/register" -H 'Content-Type: application/json' -d "$CREDENTIALS" | jq
+TOKEN=$(curl -fsS "$API/auth/login" -H 'Content-Type: application/json' -d "$CREDENTIALS" \
+  | jq -er '.accessToken')
+AUTH="Authorization: Bearer $TOKEN"
+
+NODE_ID=$(curl -fsS "$API/nodes" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"cpuUnits":8,"ramMb":16384,"diskGb":200}' | jq -er '.id')
+
+OFFER_ID=$(jq -n --argjson nodeId "$NODE_ID" \
+  '{nodeId: $nodeId, serviceType: "CONTAINER", hourlyRate: 2.50, maxCpu: 4, maxRamMb: 8192, maxDiskGb: 100}' \
+  | curl -fsS "$API/offers" -H "$AUTH" -H 'Content-Type: application/json' -d @- | jq -er '.id')
+
+curl -fsS "$API/offers?serviceType=CONTAINER" | jq
+curl -fsS "$API/offers/recommendation?serviceType=CONTAINER&cpu=2&ramMb=2048&diskGb=20&strategy=CHEAPEST" | jq
+
+RENTAL_ID=$(jq -n --argjson offerId "$OFFER_ID" \
+  '{offerId: $offerId, serviceType: "CONTAINER", cpu: 2, ramMb: 2048, diskGb: 20, durationMinutes: 60}' \
+  | curl -fsS "$API/rentals" -H "$AUTH" -H 'Content-Type: application/json' -d @- | jq -er '.id')
+
+curl -fsS "$API/rentals" -H "$AUTH" | jq
+curl -fsS -X POST "$API/rentals/$RENTAL_ID/terminate" -H "$AUTH" | jq
+curl -fsS "$API/nodes" -H "$AUTH" | jq
+```
+
+To let the server choose the offer, send `"strategy": "CHEAPEST"` or `"strategy": "BEST_FIT"` in place of `offerId` when creating a rental.
+
+---
+
 ## Testing
 
-Run fast unit and ArchUnit architecture tests (no Docker or database required):
+Run fast unit and ArchUnit architecture tests via Maven Surefire (`**/*Test.java`, `**/*Tests.java`, excluding `*IT.java`; no Docker or database required):
 
 ```bash
 ./mvnw test
 ```
 
-Run the full verification suite, including Failsafe `*IT` integration tests against a live Testcontainers PostgreSQL 16 instance:
+Run the full verification suite, including Surefire unit tests and Failsafe `*IT` integration tests against a live Testcontainers PostgreSQL 16 instance (requires Docker):
 
 ```bash
 ./mvnw verify
 ```
 
-### Planned Verification Scenarios
+### Continuous Integration (GitHub Actions)
+
+The [`.github/workflows/verify.yml`](.github/workflows/verify.yml) workflow runs `./mvnw -B -ntp verify` on `push` to `main` and on `pull_request` using `ubuntu-latest` and Temurin Java 21.
+
+### Verification Scenarios
 
 | Scenario | Expected Result |
 | :--- | :--- |
@@ -342,13 +381,3 @@ Run the full verification suite, including Failsafe `*IT` integration tests agai
 | Invalid price or duration | Validation error (`400`) |
 | Unauthorized offer modification | Access denied (`403`) |
 | Allocation strategy selection | Eligible nodes ranked accurately; empty candidate set handled cleanly |
-
----
-
-## Project Phases
-
-1. **Plan:** Requirements, architecture & UML diagrams, database schema, API contract, repository setup
-2. **Code:** Java domain model, allocation strategies, `RentalService`, REST controllers, JPA persistence & Flyway migrations
-3. **Build:** Reproducible Docker Compose setup and environment configuration
-4. **Test:** JUnit/Mockito unit tests, PostgreSQL integration tests, concurrency tests
-5. **Release:** GitHub Actions CI build/test pipeline, private demonstration, final documentation

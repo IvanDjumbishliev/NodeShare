@@ -155,7 +155,8 @@ erDiagram
         string email UK
         string password_hash
         decimal virtual_balance
-        string capabilities
+        boolean is_provider
+        boolean is_customer
     }
 
     nodes {
@@ -273,31 +274,42 @@ stateDiagram-v2
 
 ### Prerequisites
 
-- Docker & Docker Compose (for containerized app + PostgreSQL startup)
-- Java 21 (for local builds and running `./mvnw` outside Docker)
+- Docker & Docker Compose (for containerized app + PostgreSQL 16 startup and Testcontainers `*IT` verification)
+- Java 21+ (compiled targeting Java 21 via `--release 21`; verified on JDK 21–25 with `./mvnw`)
 
 ### Configuration
 
-Secrets and environment-specific settings must be supplied via environment variables (never committed to Git). Create a local `.env` file (excluded via `.gitignore`) or export variables before running:
+Secrets and environment-specific settings must be supplied via environment variables (never committed to Git). Copy [`.env.example`](.env.example) to `.env` (excluded via `.gitignore`) and set local values before running:
+
+```bash
+cp .env.example .env
+```
+
+Key variables in `.env`:
 
 ```bash
 POSTGRES_DB=nodeshare
 POSTGRES_USER=nodeshare
 POSTGRES_PASSWORD=change_me_locally
-JWT_SECRET=replace_with_a_strong_local_secret
+POSTGRES_HOST_PORT=5433
+JWT_SECRET=replace_with_a_strong_local_secret_min_32_bytes
+SERVER_PORT=8080
 ```
+
+> `JWT_SECRET` must be at least **32 UTF-8 bytes** for HMAC-SHA256 (`HS256`) signing. PostgreSQL maps to host port `5433` by default (`POSTGRES_HOST_PORT`) to avoid colliding with a host PostgreSQL instance on `5432`.
 
 ### Run with Docker Compose
 
-Build and start the application and PostgreSQL database from a fresh clone:
+Build the multi-stage container image, start PostgreSQL `16-alpine` with healthchecks, apply Flyway migrations (`V1__init_schema.sql`), and boot the Spring Boot application from a fresh clone:
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
-Once running, the API is served over HTTP (default Spring Boot port `8080`, unless overridden by configuration).
+Once healthy, the REST API listens on `http://localhost:8080` (or `SERVER_PORT`).
 
-### Build Locally with Maven
+### Build Locally with Maven Wrapper
 
 ```bash
 ./mvnw clean package
@@ -307,10 +319,16 @@ Once running, the API is served over HTTP (default Spring Boot port `8080`, unle
 
 ## Testing
 
-Run the unit and integration test suite with the Maven Wrapper:
+Run fast unit and ArchUnit architecture tests (no Docker or database required):
 
 ```bash
 ./mvnw test
+```
+
+Run the full verification suite, including Failsafe `*IT` integration tests against a live Testcontainers PostgreSQL 16 instance:
+
+```bash
+./mvnw verify
 ```
 
 ### Planned Verification Scenarios

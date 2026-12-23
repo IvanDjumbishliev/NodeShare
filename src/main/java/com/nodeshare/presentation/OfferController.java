@@ -13,6 +13,7 @@ import com.nodeshare.presentation.dto.PublishOfferRequest;
 import com.nodeshare.presentation.dto.UpdateOfferRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -56,8 +57,10 @@ public class OfferController {
 
     @GetMapping
     public List<OfferResponse> browse(@RequestParam(required = false) ServiceType serviceType,
-            @RequestParam(defaultValue = "0") int cpu, @RequestParam(defaultValue = "0") int ramMb,
-            @RequestParam(defaultValue = "0") int diskGb, @RequestParam(required = false) BigDecimal maxHourlyRate) {
+            @RequestParam(defaultValue = "0") @PositiveOrZero int cpu,
+            @RequestParam(defaultValue = "0") @PositiveOrZero int ramMb,
+            @RequestParam(defaultValue = "0") @PositiveOrZero int diskGb,
+            @RequestParam(required = false) @PositiveOrZero BigDecimal maxHourlyRate) {
         return marketplace.browse(serviceType, new ResourceVector(cpu, ramMb, diskGb), maxHourlyRate).stream()
                 .map(OfferResponse::from)
                 .toList();
@@ -65,8 +68,10 @@ public class OfferController {
 
     @GetMapping("/recommendation")
     public OfferResponse recommend(@RequestParam ServiceType serviceType, @RequestParam AllocationStrategyType strategy,
-            @RequestParam(defaultValue = "0") int cpu, @RequestParam(defaultValue = "0") int ramMb,
-            @RequestParam(defaultValue = "0") int diskGb, @RequestParam(required = false) BigDecimal maxHourlyRate) {
+            @RequestParam(defaultValue = "0") @PositiveOrZero int cpu,
+            @RequestParam(defaultValue = "0") @PositiveOrZero int ramMb,
+            @RequestParam(defaultValue = "0") @PositiveOrZero int diskGb,
+            @RequestParam(required = false) @PositiveOrZero BigDecimal maxHourlyRate) {
         AllocationRequest request = new AllocationRequest(serviceType, new ResourceVector(cpu, ramMb, diskGb),
                 maxHourlyRate);
         return marketplace.recommend(request, strategy).map(OfferResponse::from)

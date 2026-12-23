@@ -14,29 +14,34 @@ import com.nodeshare.domain.exception.InsufficientBalanceException;
 import com.nodeshare.domain.exception.ResourceNotFoundException;
 import com.nodeshare.domain.exception.UnauthorizedOperationException;
 import jakarta.servlet.ServletException;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
- * Unit tests for {@link ApiExceptionHandler} status mapping and response sanitization.
+ * Unit tests for {@link GlobalExceptionHandler} status mapping and response sanitization.
  */
-class ApiExceptionHandlerTest {
+class GlobalExceptionHandlerTest {
 
     private static final Instant FIXED_NOW = Instant.parse("2026-06-15T12:00:00Z");
 
     private final MockMvc mockMvc = MockMvcBuilders
             .standaloneSetup(new TestStubController())
-            .setControllerAdvice(new ApiExceptionHandler(Clock.fixed(FIXED_NOW, ZoneOffset.UTC)))
+            .setControllerAdvice(new GlobalExceptionHandler(Clock.fixed(FIXED_NOW, ZoneOffset.UTC)))
             .build();
 
     @Test
@@ -84,12 +89,22 @@ class ApiExceptionHandlerTest {
         mockMvc.perform(get("/stub/query")
                         .param("count", "not-a-number")
                         .param("mode", "FAST"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Invalid parameter value"))
+                .andExpect(jsonPath("$.fieldErrors.count").value("Invalid value"));
 
         mockMvc.perform(get("/stub/query")
                         .param("count", "1")
                         .param("mode", "INVALID"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Invalid parameter value"))
+                .andExpect(jsonPath("$.fieldErrors.mode").value("Invalid value"));
+
+        mockMvc.perform(get("/stub/query").param("mode", "FAST"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.count").value("Parameter is required"));
 
         mockMvc.perform(get("/stub/does-not-exist"))
                 .andExpect(status().isNotFound());
@@ -102,6 +117,33 @@ class ApiExceptionHandlerTest {
                         .contentType(MediaType.TEXT_PLAIN)
                         .content("plain text"))
                 .andExpect(status().isUnsupportedMediaType());
+    }
+
+    @Test
+    void mapsMethodParameterConstraintViolationsToFieldErrors() throws Exception {
+        mockMvc.perform(get("/stub/validated/0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.fieldErrors.id").exists());
+
+        mockMvc.perform(get("/stub/validated/-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.id").exists());
+
+        mockMvc.perform(get("/stub/validated/1").param("cpu", "-5"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.cpu").exists());
+    }
+
+    @Test
+    void mapsNoResourceFoundToStructuredNotFound() throws Exception {
+        mockMvc.perform(get("/stub/missing-resource"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Resource not found"))
+                .andExpect(jsonPath("$.path").value("/stub/missing-resource"))
+                .andExpect(jsonPath("$.fieldErrors").isMap())
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
     }
 
     enum StubMode {
@@ -147,6 +189,15 @@ class ApiExceptionHandlerTest {
 
         @GetMapping("/stub/query")
         void query(@RequestParam int count, @RequestParam StubMode mode) {
+        }
+
+        @GetMapping("/stub/validated/{id}")
+        void validated(@PathVariable @Positive Long id, @RequestParam(defaultValue = "0") @PositiveOrZero int cpu) {
+        }
+
+        @GetMapping("/stub/missing-resource")
+        void missingResource() throws NoResourceFoundException {
+            throw new NoResourceFoundException(HttpMethod.GET, "/missing");
         }
 
         @PostMapping(value = "/stub/json", consumes = MediaType.APPLICATION_JSON_VALUE)

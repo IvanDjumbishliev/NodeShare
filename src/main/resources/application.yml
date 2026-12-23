@@ -27,6 +27,6 @@ nodeshare:
       secret: ${JWT_SECRET:}
       expiration-seconds: ${NODESHARE_JWT_EXPIRATION_SECONDS:86400}
   billing:
-    signup-credit: ${NODESHARE_BILLING_SIGNUP_CREDIT:100.00}
+    signup-credit: ${NODESHARE_BILLING_SIGNUP_CREDIT:0}
   scheduling:
     enabled: ${NODESHARE_SCHEDULING_ENABLED:true}

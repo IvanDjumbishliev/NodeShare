@@ -4,6 +4,8 @@ A marketplace for shared computing resources connecting providers with spare cap
 
 > **Project:** TUES 11V · Ivan Dzhumbishliev · December 2026
 >
+> **Project status:** V1 backend, PostgreSQL database, and REST API implemented.
+>
 > V1 exposes the marketplace through a REST API and simulates infrastructure and billing. The web frontend and private Docker runtime adapter are optional extensions.
 
 ---
